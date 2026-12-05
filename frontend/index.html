@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Database Chatbot</title>
+  <link
+    rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233b82f6'/><text x='50%25' y='56%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-size='14' font-weight='bold'>DB</text></svg>"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">DB</div>
+        <div>
+          <h1 id="app-title">AI Database Chatbot</h1>
+          <p class="subtitle">Natural-language conversational assistant powered by FastAPI &amp; Google Gemini</p>
+        </div>
+      </div>
+
+      <div class="status-cluster" aria-live="polite">
+        <span id="badge-backend" class="status-pill status-neutral">Application: Checking…</span>
+        <span id="badge-gemini" class="status-pill status-neutral">Gemini: Checking…</span>
+        <span id="badge-database" class="status-pill status-warn">Database: Checking…</span>
+        <span id="badge-chatbot" class="status-pill status-warn">Chatbot: Checking…</span>
+        <button id="refresh-status-btn" type="button" class="ghost-btn" title="Refresh system status">
+          Refresh
+        </button>
+        <button id="new-chat-btn" type="button" class="ghost-btn" title="Start a new conversation session">
+          New Chat
+        </button>
+      </div>
+    </header>
+
+    <main class="chat-panel">
+      <section id="setup-banner" class="setup-banner" hidden>
+        <div class="setup-banner-title">Initial Setup Mode</div>
+        <p id="setup-banner-text">
+          No database is connected yet. Questions submitted now will return the live backend setup status
+          instead of simulated answers.
+        </p>
+      </section>
+
+      <section id="messages" class="messages" aria-label="Chat conversation" aria-live="polite">
+        <article class="message message-system">
+          <div class="message-meta">Welcome</div>
+          <div class="message-body">
+            Hello! Ask me anything about Uttarakhand news coverage—districts, topics, publishers, trends,
+            comparisons, or specific stories—in English, Hindi, or Hinglish.
+          </div>
+        </article>
+      </section>
+
+      <form id="chat-form" class="composer" novalidate>
+        <label class="sr-only" for="message-input">Ask a question</label>
+        <textarea
+          id="message-input"
+          name="message"
+          rows="1"
+          maxlength="4000"
+          placeholder="Ask a question in English, Hindi, or Hinglish…"
+          required
+        ></textarea>
+        <button id="send-btn" type="submit" class="primary-btn">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

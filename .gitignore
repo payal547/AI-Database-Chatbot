@@ -1,0 +1,42 @@
+# Python & virtual environments
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Secrets & local configuration (never commit real .env values)
+.env
+.env.*
+!.env.example
+
+# Local SQLite database & user datasets (excluded for size, privacy, and read-only safety)
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+uttarakhand.db
+
+# Runtime logs & test/coverage caches
+logs/
+*.log
+*.log.*
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Temporary, backup, and OS/editor files
+*.tmp
+*.bak
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
