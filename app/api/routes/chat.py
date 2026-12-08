@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.api.dependencies import get_chat_service
-from app.api.schemas import ChatRequest, ChatResponse, ChatSource
+from app.api.schemas import ChatRequest, ChatResponse, ChatSource, SourceSummary
 from app.orchestration.chat_service import ChatService
 
 router = APIRouter(tags=["chat"])
@@ -20,10 +20,12 @@ async def chat(
 ) -> ChatResponse:
     """Validate and execute a chatbot request via ChatService."""
     result = await chat_service.execute(payload.message, session_id=payload.session_id)
+    summary = SourceSummary(**result.source_summary) if result.source_summary else None
     return ChatResponse(
         status=result.status,  # type: ignore[arg-type]
         answer=result.answer,
         sources=[ChatSource(**source) for source in result.sources],
+        source_summary=summary,
         model=result.model,
         provider=result.provider,
         grounded=result.grounded,

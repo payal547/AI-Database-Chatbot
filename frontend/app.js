@@ -196,7 +196,165 @@ function renderFormattedText(container, rawText) {
   }
 }
 
-function appendMessage(role, label, text, sources = [], showSources = false) {
+function isSafeHttpUrl(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return /^https?:\/\//i.test(trimmed);
+}
+
+function formatPublishedDate(rawDate) {
+  if (typeof rawDate !== "string" || !rawDate.trim()) return "";
+  const cleaned = rawDate.trim();
+  const parsed = new Date(cleaned);
+  if (Number.isNaN(parsed.getTime())) {
+    return cleaned;
+  }
+  return parsed.toISOString().slice(0, 10);
+}
+
+function renderSourcesSection(article, sources, sourceSummary, status) {
+  if (status === "conversational" || status === "clarification_needed") {
+    return;
+  }
+
+  const section = document.createElement("section");
+  section.className = "message-sources";
+  section.setAttribute("aria-label", "Sources and References");
+
+  const heading = document.createElement("div");
+  heading.className = "sources-heading";
+  heading.textContent = "Sources & References";
+  section.appendChild(heading);
+
+  const list = Array.isArray(sources) ? sources : [];
+  if (list.length === 0 || sourceSummary?.has_sources === false) {
+    const note = document.createElement("div");
+    note.className = "sources-note";
+    note.textContent =
+      sourceSummary?.status_message ||
+      "This answer could not be linked to a specific reliable source.";
+    section.appendChild(note);
+    article.appendChild(section);
+    return;
+  }
+
+  const articleSources = list.filter((s) => s.source_type === "article");
+  const dbSources = list.filter(
+    (s) => s.source_type === "database" || s.source_type === "unavailable"
+  );
+  const otherSources = list.filter(
+    (s) =>
+      s.source_type !== "article" &&
+      s.source_type !== "database" &&
+      s.source_type !== "unavailable"
+  );
+
+  if (articleSources.length === 0) {
+    const note = document.createElement("div");
+    note.className = "sources-note";
+    note.textContent =
+      sourceSummary?.status_message ||
+      "Article-level source information is unavailable. Showing available database/source details instead.";
+    section.appendChild(note);
+  }
+
+  if (articleSources.length > 0) {
+    const ol = document.createElement("ol");
+    ol.className = "sources-list";
+
+    articleSources.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "source-item";
+
+      const titleRow = document.createElement("div");
+      titleRow.className = "source-title-row";
+      const displayTitle = item.title || item.url || "Untitled article";
+
+      if (isSafeHttpUrl(item.url)) {
+        const link = document.createElement("a");
+        link.className = "source-link";
+        link.href = item.url.trim();
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = displayTitle;
+        titleRow.appendChild(link);
+      } else {
+        const span = document.createElement("span");
+        span.className = "source-title-text";
+        span.textContent = displayTitle;
+        titleRow.appendChild(span);
+      }
+      li.appendChild(titleRow);
+
+      const metaParts = [];
+      if (item.publisher) {
+        metaParts.push(item.publisher);
+      } else if (item.source_name) {
+        metaParts.push(item.source_name);
+      }
+      if (item.source_name && item.publisher && item.source_name !== item.publisher) {
+        metaParts.push(`Source: ${item.source_name}`);
+      }
+      const dateStr = formatPublishedDate(item.published_at);
+      if (dateStr) {
+        metaParts.push(dateStr);
+      }
+      if (item.database || item.table) {
+        const dbTag = [item.database, item.table].filter(Boolean).join(" • ");
+        metaParts.push(dbTag);
+      }
+      if (item.details) {
+        metaParts.push(item.details);
+      }
+
+      if (metaParts.length > 0) {
+        const metaLine = document.createElement("div");
+        metaLine.className = "source-meta";
+        metaLine.textContent = metaParts.join(" | ");
+        li.appendChild(metaLine);
+      }
+
+      ol.appendChild(li);
+    });
+
+    section.appendChild(ol);
+  }
+
+  const remainingDb = [...dbSources, ...otherSources];
+  if (remainingDb.length > 0) {
+    const dbBox = document.createElement("div");
+    dbBox.className = "sources-db-summary";
+    remainingDb.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "source-db-item";
+      const parts = [];
+      if (item.database) parts.push(`Database: ${item.database}`);
+      if (item.table) parts.push(`Table: ${item.table}`);
+      if (typeof item.matched_rows === "number") {
+        parts.push(`Matched records: ${item.matched_rows}`);
+      }
+      if (item.details) parts.push(item.details);
+      if (parts.length === 0 && item.source) parts.push(`Source: ${item.source}`);
+      row.textContent = parts.join(" • ");
+      if (row.textContent) {
+        dbBox.appendChild(row);
+      }
+    });
+    if (dbBox.childElementCount > 0) {
+      section.appendChild(dbBox);
+    }
+  }
+
+  article.appendChild(section);
+}
+
+function appendMessage(role, label, text, options = {}) {
+  const {
+    sources = [],
+    sourceSummary = null,
+    status = "conversational",
+  } = options;
+
   const article = document.createElement("article");
   article.className = `message message-${role}`;
 
@@ -215,14 +373,8 @@ function appendMessage(role, label, text, sources = [], showSources = false) {
   article.appendChild(meta);
   article.appendChild(body);
 
-  if (showSources && Array.isArray(sources) && sources.length > 0) {
-    const sourcesBox = document.createElement("div");
-    sourcesBox.className = "message-sources";
-    const sourceLabels = sources
-      .map((item, idx) => `[${idx + 1}] ${item.source || "dataset"}`)
-      .join(" • ");
-    sourcesBox.textContent = `Sources: ${sourceLabels}`;
-    article.appendChild(sourcesBox);
+  if (role === "assistant") {
+    renderSourcesSection(article, sources, sourceSummary, status);
   }
 
   messagesEl.appendChild(article);
@@ -350,11 +502,15 @@ async function handleChatSubmit(event) {
       return;
     }
 
-    const showSources = Boolean(
-      data.query_understanding?.asks_about_sources || data.query_understanding?.asks_technical_details
-    );
-    const assistantLabel = showSources && data.model ? `Assistant (${data.model})` : "Assistant";
-    appendMessage("assistant", assistantLabel, data.answer, data.sources || [], showSources);
+    const assistantLabel =
+      data.query_understanding?.asks_technical_details && data.model
+        ? `Assistant (${data.model})`
+        : "Assistant";
+    appendMessage("assistant", assistantLabel, data.answer, {
+      sources: data.sources || [],
+      sourceSummary: data.source_summary || null,
+      status: data.status || "answered",
+    });
   } catch (error) {
     appendMessage("error", "Network Error", `Could not contact backend: ${error.message}`);
   } finally {

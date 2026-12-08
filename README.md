@@ -9,7 +9,7 @@ A fast, read-only natural-language Q&A assistant built with **FastAPI**, **Googl
 ## Key Features
 
 - **Conversational & Direct Responses:** Responds clearly and directly in the user's language (English, Hindi, or Hinglish) with adaptive formatting (concise replies for lookups/counts, Markdown headings, bullet lists, and tables for comparisons and rankings) without exposing internal SQL/RAG jargon unless explicitly requested.
-- **Explicit Source Transparency When Asked:** Hides internal implementation mechanics during normal conversation, while accurately disclosing dataset provenance (`articles` records, publishers, titles, and URLs) when a user explicitly asks where data came from.
+- **Always-Visible Sources & References:** Displays structured, verifiable source citations (clickable article links, titles, publishers, dates, and database/table provenance) below every factual answer, while keeping conversational replies clean and rejecting fabricated URLs or fake citations.
 - **Multilingual Natural-Language Understanding (`app/query/`):** Handles typo normalization, Hinglish transliteration variants (`jile`, `kitne`, `sabse jyada`), intent detection (`lookup`, `aggregation`, `ranking`, `comparison`, `exploratory`, `unavailable`), and optional low-confidence Gemini NLU enrichment.
 - **Multi-Turn Follow-Up Context (`app/context/conversation.py`):** Resolves anaphoric pronouns (`it`, `they`, `uska`), entity swaps (`What about Nainital?`), filter refinements (`Only English`), and elaborations (`Tell me more`) within a session.
 - **Safe Read-Only SQLite Execution (`app/database/sqlite.py`, `app/retrieval/sql_planner.py`):**
@@ -45,7 +45,7 @@ AI_Database_Chatbot/
 │   └── validation/              # Post-generation citation & secret-masking validator
 ├── frontend/
 │   ├── index.html               # Lightweight chat web UI
-│   ├── app.js                   # Session management, safe Markdown renderer, conditional source display
+│   ├── app.js                   # Session management, safe Markdown & Sources & References renderer
 │   └── styles.css               # Responsive dark-mode chat & Markdown table styling
 └── tests/                       # Unit, security, SQLite integration, evaluation & answer-style tests
 ```

@@ -71,12 +71,13 @@ class DefaultContextManager(ContextManager):
             selected.append(record)
             formatted_blocks.append(block)
             used_chars += separator_cost + len(block)
+            meta = dict(record.metadata) if record.metadata else {}
             sources.append(
                 {
                     "index": index,
                     "content": cleaned_content,
                     "source": record.source,
-                    "metadata": record.metadata,
+                    "metadata": meta,
                     "score": record.score,
                 }
             )

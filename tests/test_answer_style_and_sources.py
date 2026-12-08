@@ -246,12 +246,13 @@ async def test_explicit_source_request_fetches_actual_dataset_and_publisher_sour
         connector.disconnect()
 
 
-def test_frontend_hides_unsolicited_database_and_source_chatter(tmp_path: Path) -> None:
+def test_frontend_renders_sources_and_references_and_skips_setup_chatter(tmp_path: Path) -> None:
     app = create_app(settings=Settings(log_dir=tmp_path / "logs"), include_console_logs=False)
     with TestClient(app) as client:
         html = client.get("/").text
         js = client.get("/static/app.js").text
 
     assert "waiting for your database connection details" not in html
-    assert "asks_about_sources" in js
-    assert "showSources" in js
+    assert "Sources & References" in js
+    assert "isSafeHttpUrl" in js
+    assert 'status === "conversational"' in js

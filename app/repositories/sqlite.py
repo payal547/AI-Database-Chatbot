@@ -52,6 +52,63 @@ _MAX_TEXT_FIELD_CHARS = 450
 _MAX_ROW_RECORD_CHARS = 1800
 
 
+def _clean_optional_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return mask_secrets(text) if text else None
+
+
+def _clean_safe_http_url(value: Any) -> str | None:
+    text = _clean_optional_str(value)
+    if not text:
+        return None
+    lowered = text.lower()
+    if lowered.startswith("http://") or lowered.startswith("https://"):
+        return text
+    return None
+
+
+def _build_article_metadata(
+    catalog: SchemaCatalog,
+    table: TableProfile,
+    row_dict: dict[str, Any],
+    sql: str,
+) -> dict[str, Any]:
+    """Extract verified, structured article provenance metadata without inventing missing fields."""
+    meta: dict[str, Any] = {
+        "source_type": "article",
+        "database": catalog.database_name,
+        "table": table.name,
+        "sql_queries": [sql],
+    }
+    row_id = _clean_optional_str(row_dict.get("id"))
+    if row_id is not None:
+        meta["row_id"] = row_id
+    for key, fallback in (
+        ("title", "headline"),
+        ("publisher", "author"),
+        ("source_name", "source"),
+        ("published_at", "date"),
+        ("districts", None),
+        ("aspects", None),
+        ("language", None),
+        ("discovery", None),
+    ):
+        val = _clean_optional_str(row_dict.get(key))
+        if val is None and fallback:
+            val = _clean_optional_str(row_dict.get(fallback))
+        if val is not None:
+            meta[key] = val
+
+    safe_url = _clean_safe_http_url(row_dict.get("url")) or _clean_safe_http_url(
+        row_dict.get("canonical_url")
+    )
+    if safe_url is not None:
+        meta["url"] = safe_url
+    return meta
+
+
 def _format_row(row_dict: dict[str, Any]) -> str:
     """Format a SQLite row into compact, secret-scrubbed JSON bounded for context."""
     ordered: dict[str, Any] = {}
@@ -100,11 +157,15 @@ class SQLiteDataRepository(DataRepository):
         for tbl in catalog.tables:
             col_desc = ", ".join(f"{c.name} ({c.data_type})" for c in tbl.columns)
             lines.append(f"- Table '{tbl.name}': {tbl.row_count} rows; columns: {col_desc}")
+        primary_tbl = catalog.primary_table()
         return RetrievedRecord(
             content="\n".join(lines),
             source=f"sqlite:{catalog.database_name}._schema",
             metadata={
+                "source_type": "database_schema",
                 "database": catalog.database_name,
+                "table": primary_tbl.name if primary_tbl else None,
+                "row_count": primary_tbl.row_count if primary_tbl else None,
                 "tables": {t.name: t.row_count for t in catalog.tables},
             },
             score=0.95,
@@ -184,8 +245,11 @@ class SQLiteDataRepository(DataRepository):
                 content="\n".join(lines),
                 source=f"sqlite:{catalog.database_name}.{table.name}._aggregates",
                 metadata={
+                    "source_type": "database_aggregate",
+                    "database": catalog.database_name,
                     "table": table.name,
                     "matched_rows": matched_count,
+                    "filters": filter_descriptions,
                     "sql_queries": executed_sql,
                 },
                 score=0.99,
@@ -228,6 +292,8 @@ class SQLiteDataRepository(DataRepository):
             content="\n".join(lines),
             source=f"sqlite:{catalog.database_name}.{table.name}._distinct_{column_name}",
             metadata={
+                "source_type": "database_distinct",
+                "database": catalog.database_name,
                 "table": table.name,
                 "column": column_name,
                 "distinct_count": len(items),
@@ -282,10 +348,13 @@ class SQLiteDataRepository(DataRepository):
                     content="\n".join(lines),
                     source=f"sqlite:{catalog.database_name}.{table.name}._ranking",
                     metadata={
+                        "source_type": "database_ranking",
+                        "database": catalog.database_name,
                         "table": table.name,
                         "group_by": target_col,
                         "order": order,
                         "limit": top_n,
+                        "filters": filter_descriptions,
                         "sql_queries": [sql],
                     },
                     score=1.0,
@@ -300,21 +369,30 @@ class SQLiteDataRepository(DataRepository):
                 if dist_rec is not None:
                     records.append(dist_rec)
 
-            # Attach sample article for #1 ranked item if room remains
+            # Attach supporting articles for top ranked items so aggregate/ranking answers
+            # carry verifiable article provenance alongside the count summary.
             if items and len(records) < limit and table.get_column(target_col):
-                top_val = items[0][0]
-                row_query = ProcessedQuery(
-                    original_text=query.original_text,
-                    normalized_text=query.normalized_text,
-                    intent=QueryIntent.LOOKUP,
-                    filters={**query.filters, target_col: [top_val]},
-                )
-                row_where, row_params, _ = build_filter_where_clause(table, row_query)
-                sample_recs = self._fetch_ranked_rows(
-                    conn, catalog, table, row_where, row_params, (), max_rows=min(2, limit - len(records))
-                )
-                records.extend(sample_recs)
-            return records
+                for top_val, _cnt in items[: min(3, len(items))]:
+                    if len(records) >= limit:
+                        break
+                    row_query = ProcessedQuery(
+                        original_text=query.original_text,
+                        normalized_text=query.normalized_text,
+                        intent=QueryIntent.LOOKUP,
+                        filters={**query.filters, target_col: [top_val]},
+                    )
+                    row_where, row_params, _ = build_filter_where_clause(table, row_query)
+                    sample_recs = self._fetch_ranked_rows(
+                        conn,
+                        catalog,
+                        table,
+                        row_where,
+                        row_params,
+                        (),
+                        max_rows=min(2, limit - len(records)),
+                    )
+                    records.extend(sample_recs)
+            return records[:limit]
 
         # Numeric row ranking (e.g. longest articles by word_count or sentiment_score)
         metric_col = metric if table.get_column(metric) else "word_count"
@@ -330,7 +408,7 @@ class SQLiteDataRepository(DataRepository):
                     RetrievedRecord(
                         content=f"Rank #{idx} by {metric_col} ({row_dict.get(metric_col)}):\n{_format_row(row_dict)}",
                         source=f"sqlite:{catalog.database_name}.{table.name}",
-                        metadata={"table": table.name, "row_id": row_dict.get("id"), "sql_queries": [sql]},
+                        metadata=_build_article_metadata(catalog, table, row_dict, sql),
                         score=round(1.0 - idx * 0.02, 3),
                     )
                 )
@@ -404,16 +482,17 @@ class SQLiteDataRepository(DataRepository):
                 f"top_aspects=[{asp_text}], date_range=[{min_pub}..{max_pub}]"
             )
             if limit > len(sample_rows) + 1:
-                sample_rows.extend(
-                    self._fetch_ranked_rows(
-                        conn, catalog, table, sub_where, sub_params, (), max_rows=1
-                    )
+                sample_recs = self._fetch_ranked_rows(
+                    conn, catalog, table, sub_where, sub_params, (), max_rows=2
                 )
+                sample_rows.extend(sample_recs)
 
         cmp_rec = RetrievedRecord(
             content="\n".join(lines),
             source=f"sqlite:{catalog.database_name}.{table.name}._comparison",
             metadata={
+                "source_type": "database_comparison",
+                "database": catalog.database_name,
                 "table": table.name,
                 "comparison_column": target_col,
                 "targets": targets,
@@ -451,12 +530,12 @@ class SQLiteDataRepository(DataRepository):
             rows = execute_validated_sql(conn, catalog, sql, [*params, max_rows])
             return [
                 RetrievedRecord(
-                    content=f"Table '{table.name}' row:\n{_format_row(dict(row))}",
+                    content=f"Table '{table.name}' row:\n{_format_row(row_dict)}",
                     source=f"sqlite:{catalog.database_name}.{table.name}",
-                    metadata={"table": table.name, "row_id": dict(row).get("id"), "sql_queries": [sql]},
+                    metadata=_build_article_metadata(catalog, table, row_dict, sql),
                     score=0.65,
                 )
-                for row in rows
+                for row_dict in (dict(row) for row in rows)
             ]
 
         term_clauses: list[str] = []
@@ -518,7 +597,7 @@ class SQLiteDataRepository(DataRepository):
             RetrievedRecord(
                 content=f"Table '{table.name}' row:\n{_format_row(row_dict)}",
                 source=f"sqlite:{catalog.database_name}.{table.name}",
-                metadata={"table": table.name, "row_id": row_dict.get("id"), "sql_queries": [sql]},
+                metadata=_build_article_metadata(catalog, table, row_dict, sql),
                 score=score,
             )
             for score, _ord, row_dict in scored_rows[:max_rows]
@@ -546,7 +625,12 @@ class SQLiteDataRepository(DataRepository):
                 RetrievedRecord(
                     content="\n".join(gap_lines),
                     source=f"sqlite:{catalog.database_name}._schema_gap",
-                    metadata={"unavailable_fields": list(query.unavailable_fields)},
+                    metadata={
+                        "source_type": "database_unavailable_notice",
+                        "database": catalog.database_name,
+                        "table": table.name,
+                        "unavailable_fields": list(query.unavailable_fields),
+                    },
                     score=1.0,
                 ),
                 self._build_schema_record(catalog),

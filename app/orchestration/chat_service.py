@@ -18,7 +18,7 @@ from app.query.processor import QueryProcessor
 from app.retrieval.models import RetrievalStrategy
 from app.retrieval.retriever import DataRetriever
 from app.retrieval.router import RetrievalStrategyRouter
-from app.validation.response_validator import ResponseValidator
+from app.validation.response_validator import ResponseValidator, build_source_summary
 
 logger = get_logger("orchestration.chat_service")
 
@@ -49,6 +49,7 @@ class ChatResult:
     warnings: list[str] = field(default_factory=list)
     session_id: str | None = None
     query_understanding: dict[str, Any] = field(default_factory=dict)
+    source_summary: dict[str, Any] | None = None
 
 
 def _summarize_understanding(query: ProcessedQuery, strategy: str) -> dict[str, Any]:
@@ -334,6 +335,7 @@ class ChatService:
             return ChatResult(
                 answer=abstention_msg,
                 sources=[],
+                source_summary=build_source_summary([], has_reliable_evidence=False),
                 model=self._llm_provider.model_name,
                 provider=self._llm_provider.provider_name,
                 status="insufficient_evidence",
@@ -341,7 +343,7 @@ class ChatService:
                 request_id=request_id,
                 warnings=["No database records matched the query."],
                 session_id=active_session_id,
-                query_understanding=_summarize_understanding(processed_query, plan.strategy.value),
+                query_understanding=_summarize_understanding(processed_query, "none" if not plan else plan.strategy.value),
             )
 
         # Stage 7: LLM Generation
@@ -362,6 +364,15 @@ class ChatService:
 
         # Stage 8: Post-Generation Validation & Session Recording
         validated = self._response_validator.validate(llm_response, context_bundle)
+        public_sources: list[dict[str, Any]] = []
+        for src in validated.sources:
+            copied = dict(src)
+            if not processed_query.asks_technical_details and isinstance(copied.get("metadata"), dict):
+                copied["metadata"] = {
+                    k: v for k, v in copied["metadata"].items() if k != "sql_queries"
+                }
+            public_sources.append(copied)
+
         if self._conversation_manager is not None:
             self._conversation_manager.record_turn(
                 active_session_id,
@@ -379,7 +390,7 @@ class ChatService:
                     "duration_ms": elapsed_ms,
                     "status": validated.status,
                     "grounded": validated.grounded,
-                    "source_count": len(validated.sources),
+                    "source_count": len(public_sources),
                     "model": llm_response.model,
                     "resolved_from_context": processed_query.resolved_from_context,
                 },
@@ -387,7 +398,9 @@ class ChatService:
         )
         return ChatResult(
             answer=validated.answer,
-            sources=validated.sources,
+            sources=public_sources,
+            source_summary=getattr(validated, "source_summary", None)
+            or build_source_summary(public_sources, has_reliable_evidence=validated.grounded),
             model=llm_response.model,
             provider=llm_response.provider,
             status=validated.status,

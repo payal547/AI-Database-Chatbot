@@ -11,7 +11,7 @@ logger = get_logger("retrieval.router")
 class RetrievalStrategyRouter:
     """Selects structured, lexical, semantic, or hybrid retrieval without assuming DB format."""
 
-    def __init__(self, default_limit: int = 5) -> None:
+    def __init__(self, default_limit: int = 8) -> None:
         self._default_limit = max(1, default_limit)
 
     def select_plan(self, connector: DatabaseConnector, query: ProcessedQuery) -> RetrievalPlan:
